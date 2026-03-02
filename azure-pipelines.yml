@@ -1,0 +1,49 @@
+trigger:
+- main
+
+variables:
+  imageTag: $(Build.BuildId)
+
+stages:
+- stage: Build
+  jobs:
+  - job: CI
+    pool:
+      vmImage: ubuntu-latest
+    steps:
+    - task: NodeTool@0
+      inputs:
+        versionSpec: '18.x'
+
+    - script: |
+        cd backend
+        npm install
+        npm test
+      displayName: Backend Test
+
+    - task: Docker@2
+      inputs:
+        containerRegistry: 'ACR-ServiceConnection'
+        repository: 'banking-backend'
+        command: buildAndPush
+        Dockerfile: backend/Dockerfile
+        tags: |
+          $(imageTag)
+
+- stage: Deploy
+  dependsOn: Build
+  jobs:
+  - deployment: DeployToAKS
+    environment: prod
+    strategy:
+      runOnce:
+        deploy:
+          steps:
+          - task: AzureCLI@2
+            inputs:
+              azureSubscription: 'Azure-ServiceConnection'
+              scriptType: bash
+              scriptLocation: inlineScript
+              inlineScript: |
+                az aks get-credentials --resource-group banking-rg --name banking-aks
+                helm upgrade --install banking-app helm/banking-app --set image.tag=$(imageTag)
